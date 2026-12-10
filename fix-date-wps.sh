@@ -1,271 +1,137 @@
-#!/usr/bin/env bash
-set -euo pipefail
-
-TARGET_LOCALE="en_GB.UTF-8"
-WPS_PROCS=("wpsoffice" "wps" "et" "wpp" "wpscloudsvr")
-
-# Identify the desktop user when this installer is run with sudo.
-REAL_USER="${SUDO_USER:-${USER:-}}"
-if [[ -z "$REAL_USER" || "$REAL_USER" == "root" ]]; then
-    REAL_USER="$(logname 2>/dev/null || true)"
-fi
-if [[ -z "$REAL_USER" || "$REAL_USER" == "root" ]]; then
-    echo "[ERR] Cannot identify the normal user. Run with: sudo bash $0"
-    exit 1
-fi
-
-REAL_HOME="$(getent passwd "$REAL_USER" | cut -d: -f6)"
-if [[ -z "$REAL_HOME" || ! -d "$REAL_HOME" ]]; then
-    echo "[ERR] Cannot find home directory for $REAL_USER"
-    exit 1
-fi
-
-list_wps_pids() {
-    local proc
-    for proc in "${WPS_PROCS[@]}"; do
-        pgrep -u "$REAL_USER" -x "$proc" 2>/dev/null || true
-    done | awk 'NF && !seen[$0]++'
-}
-
-has_running_wps() {
-    [[ -n "$(list_wps_pids)" ]]
-}
-
-close_wps_after_confirmation() {
-    if ! has_running_wps; then
-        echo "[OK] No main WPS processes are running."
-        return
-    fi
-
-    echo "=================================================================="
-    echo "[WARNING] WPS is running for user: $REAL_USER"
-    echo "PIDs: $(list_wps_pids | tr '\n' ' ')"
-    echo "The installer needs to close WPS once so the next launch starts"
-    echo "with the new locale. Save all documents before continuing."
-    echo "=================================================================="
-    if [[ ! -r /dev/tty ]]; then
-        echo "[ERR] No interactive terminal. Close WPS manually and run again."
-        exit 1
-    fi
-
-    local reply=""
-    read -r -p "Close WPS and continue? [y/N]: " reply </dev/tty
-    case "${reply,,}" in
-        y|yes)
-            echo "[INFO] Sending TERM to WPS..."
-            local proc
-            for proc in "${WPS_PROCS[@]}"; do
-                pkill -TERM -u "$REAL_USER" -x "$proc" 2>/dev/null || true
-            done
-            # Wait up to 8 seconds for WPS to exit normally.
-            for _ in {1..8}; do
-                has_running_wps || break
-                sleep 1
-            done
-            if has_running_wps; then
-                echo "[WARNING] Some WPS processes did not exit; sending KILL."
-                for proc in "${WPS_PROCS[@]}"; do
-                    pkill -KILL -u "$REAL_USER" -x "$proc" 2>/dev/null || true
-                done
-                sleep 1
-            fi
-            if has_running_wps; then
-                echo "[ERR] WPS is still running. Stop it manually, then rerun."
-                exit 1
-            fi
-            echo "[OK] WPS closed."
-            ;;
-        *)
-            echo "[CANCELLED] Save and close WPS, then rerun the installer."
-            exit 0
-            ;;
-    esac
-}
-
-# Ensure the locale used by the known-working manual command exists.
-ensure_locale() {
-    if ! locale -a | grep -qiE '^en_GB\.utf8$'; then
-        echo "[INFO] Generating $TARGET_LOCALE..."
-        locale-gen "$TARGET_LOCALE"
-    fi
-    if ! locale -a | grep -qiE '^en_GB\.utf8$'; then
-        echo "[ERR] $TARGET_LOCALE is still unavailable after locale-gen."
-        exit 1
-    fi
-}
-
-install_launcher_wrapper() {
-    local bin_dir="$REAL_HOME/.local/bin"
-    local wrapper="$bin_dir/wps-launch-dmy"
-    install -d -m 0755 -o "$REAL_USER" -g "$(id -gn "$REAL_USER")" "$bin_dir"
-
-    cat > "$wrapper" <<'WRAPPER'
-#!/usr/bin/env bash
-# Start WPS with the same locale combination verified to parse DD/MM/YYYY.
+#!/bin/bash
 set -e
-export LC_ALL="en_GB.UTF-8"
-export LANG="en_GB.UTF-8"
-export LANGUAGE="en_GB:en"
 
-if [[ $# -lt 1 ]]; then
-    echo "Usage: wps-launch-dmy /usr/bin/et|/usr/bin/wps [arguments...]" >&2
-    exit 2
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+RED='\033[0;31m'
+CYAN='\033[0;36m'
+NC='\033[0m'
+
+echo -e "${CYAN}========================================================${NC}"
+echo -e "${CYAN}   CẤU HÌNH ĐỊNH DẠNG NGÀY CHUẨN D/M/YYYY CHO WPS 12      ${NC}"
+echo -e "${CYAN}========================================================${NC}"
+
+# 1. Kiểm tra nếu WPS đang chạy (hữu ích khi chạy lẻ trực tiếp trên máy user)
+WPS_PROCS="wps|et|wpp|wpspdf|wpsoffice"
+if pgrep -xE "$WPS_PROCS" >/dev/null 2>&1; then
+    echo -e "${YELLOW}[WARN] Phát hiện WPS Office đang mở. Cần đóng WPS để tránh ghi đè mất cấu hình.${NC}"
+    if [ -r /dev/tty ]; then
+        printf "Bạn có muốn đóng toàn bộ WPS Office ngay bây giờ không? [y/N]: " > /dev/tty
+        read -r REPLY < /dev/tty
+        if [[ "$REPLY" =~ ^[Yy]$ ]]; then
+            killall -9 wps et wpp wpspdf wpsoffice wpscloudsvr 2>/dev/null || true
+            sleep 1
+            echo -e "${GREEN}[OK] Đã đóng toàn bộ tiến trình WPS Office.${NC}"
+        else
+            echo -e "${RED}[ABORT] Hủy thao tác để bảo vệ dữ liệu đang mở. Vui lòng lưu file và chạy lại.${NC}"
+            exit 1
+        fi
+    else
+        echo -e "${RED}[ERROR] Không thể xác nhận qua terminal. Vui lòng đóng WPS thủ công rồi chạy lại.${NC}"
+        exit 1
+    fi
+else
+    echo -e "${GREEN}[OK] No main WPS processes are running.${NC}"
 fi
 
-program="$1"
-shift
-case "$program" in
-    /usr/bin/et|/usr/bin/wps)
-        exec "$program" "$@"
-        ;;
-    *)
-        echo "Refusing unexpected WPS executable: $program" >&2
-        exit 2
-        ;;
-esac
-WRAPPER
-    chmod 0755 "$wrapper"
-    chown "$REAL_USER:$(id -gn "$REAL_USER")" "$wrapper"
-    echo "[OK] Installed wrapper: $wrapper"
-}
+# 2. Đảm bảo hệ thống có locale en_GB.UTF-8 để ép định dạng nhập/hiển thị d/m/yyyy
+if ! locale -a 2>/dev/null | grep -qiE '^en_GB\.utf-?8$'; then
+    echo -e "${CYAN}[INFO] Đang kích hoạt locale en_GB.UTF-8...${NC}"
+    if [ "$EUID" -eq 0 ]; then
+        sed -i 's/^# *\(en_GB\.UTF-8 UTF-8\)/\1/' /etc/locale.gen 2>/dev/null || true
+        locale-gen en_GB.UTF-8 >/dev/null 2>&1 || true
+    else
+        sudo sed -i 's/^# *\(en_GB\.UTF-8 UTF-8\)/\1/' /etc/locale.gen 2>/dev/null || true
+        sudo locale-gen en_GB.UTF-8 >/dev/null 2>&1 || true
+    fi
+fi
 
-patch_desktop_file() {
-    local source="$1" destination="$2" executable="$3" file_name="$4"
-    [[ -f "$source" ]] || return 0
+# 3. Xác định danh sách user cần cấu hình (tất cả user nếu chạy bằng root, hoặc user hiện tại)
+TARGET_HOMES=()
+if [ "$EUID" -eq 0 ]; then
+    for dir in /home/*; do
+        [ -d "$dir" ] || continue
+        u=$(basename "$dir")
+        id "$u" &>/dev/null && TARGET_HOMES+=("$dir")
+    done
+else
+    TARGET_HOMES+=("$HOME")
+fi
 
-    install -d -m 0755 -o "$REAL_USER" -g "$(id -gn "$REAL_USER")" "$(dirname "$destination")"
-    cp "$source" "$destination"
+# 4. Áp dụng wrapper, vá .desktop và ghi Office.conf an toàn cho từng user
+for USER_HOME in "${TARGET_HOMES[@]}"; do
+    TARGET_USER=$(basename "$USER_HOME")
+    TARGET_GROUP=$(id -gn "$TARGET_USER" 2>/dev/null || echo "$TARGET_USER")
 
-    # Patch only the Desktop Entry group, preserve the rest of the vendor file.
-    python3 - "$destination" "$REAL_HOME/.local/bin/wps-launch-dmy" "$executable" "$file_name" <<'PY'
-from pathlib import Path
+    # 4.1 Tạo wrapper wps-launch-dmy
+    BIN_DIR="$USER_HOME/.local/bin"
+    WRAPPER="$BIN_DIR/wps-launch-dmy"
+    mkdir -p "$BIN_DIR"
+    cat << 'EOF' > "$WRAPPER"
+#!/bin/bash
+export LC_TIME="en_GB.UTF-8"
+export LC_NUMERIC="en_US.UTF-8"
+exec "$@"
+EOF
+    chmod +x "$WRAPPER"
+    echo -e "${GREEN}[OK] Installed wrapper: $WRAPPER${NC}"
+
+    # 4.2 Vá các file .desktop của WPS sang chạy qua wrapper
+    APP_DIR="$USER_HOME/.local/share/applications"
+    mkdir -p "$APP_DIR"
+    for sys_desktop in /usr/share/applications/wps-office-*.desktop; do
+        [ -f "$sys_desktop" ] || continue
+        base_name=$(basename "$sys_desktop")
+        local_desktop="$APP_DIR/$base_name"
+        cp -f "$sys_desktop" "$local_desktop"
+        sed -i "s|^Exec=\(/usr/bin/\)\?\(wps\|et\|wpp\|wpspdf\)|Exec=$WRAPPER /usr/bin/\2|g" "$local_desktop"
+        echo -e "${GREEN}[OK] Patched $local_desktop${NC}"
+    done
+
+    # 4.3 Cập nhật Office.conf (dùng strict=False để gộp section [6.0] trùng lặp)
+    CONF_DIR="$USER_HOME/.config/Kingsoft"
+    CONF_FILE="$CONF_DIR/Office.conf"
+    mkdir -p "$CONF_DIR"
+
+    python3 - "$CONF_FILE" << 'PYEOF'
+import configparser
+import os
 import sys
 
-path = Path(sys.argv[1])
-wrapper = sys.argv[2]
-program = sys.argv[3]
-name = sys.argv[4]
-lines = path.read_text(encoding="utf-8").splitlines()
+conf_path = sys.argv[1]
+config = configparser.ConfigParser(strict=False, interpolation=None)
+config.optionxform = str
 
-# Desktop Entry quoting: quote executable paths and escape backslashes/quotes.
-def dq(value):
-    return '"' + value.replace('\\', '\\\\').replace('"', '\\"') + '"'
+if os.path.exists(conf_path):
+    config.read(conf_path, encoding="utf-8")
 
-new_exec = f"Exec={dq(wrapper)} {program}"
-if name == "wps-office-et.desktop":
-    new_exec += " %F"
-elif name == "wps-office-prometheus.desktop":
-    new_exec += " %F"
-else:
-    new_exec += " %U"
+if not config.has_section("General"):
+    config.add_section("General")
+config.set("General", "languages", "en_US")
 
-out = []
-in_desktop_entry = False
-seen_exec = False
-seen_dbus = False
-inserted_dbus = False
-for line in lines:
-    if line.startswith("[") and line.endswith("]"):
-        if in_desktop_entry and not inserted_dbus:
-            out.append("DBusActivatable=false")
-            inserted_dbus = True
-        in_desktop_entry = (line == "[Desktop Entry]")
-        out.append(line)
-        continue
-    if in_desktop_entry and line.startswith("Exec=") and not seen_exec:
-        out.append(new_exec)
-        seen_exec = True
-    elif in_desktop_entry and line.startswith("DBusActivatable="):
-        out.append("DBusActivatable=false")
-        seen_dbus = True
-        inserted_dbus = True
-    else:
-        out.append(line)
+if not config.has_section("6.0"):
+    config.add_section("6.0")
+config.set("6.0", "common\\Locale", "2057")
+config.set("6.0", "et\\DateFormat", "d/m/yyyy")
 
-if in_desktop_entry and not inserted_dbus:
-    out.append("DBusActivatable=false")
-if not seen_exec:
-    raise SystemExit(f"No Exec= entry found in {path}")
+with open(conf_path, "w", encoding="utf-8") as f:
+    config.write(f, space_around_delimiters=False)
+PYEOF
 
-path.write_text("\n".join(out) + "\n", encoding="utf-8")
-PY
-    chown "$REAL_USER:$(id -gn "$REAL_USER")" "$destination"
-    chmod 0644 "$destination"
-    echo "[OK] Patched $destination"
-}
+    echo -e "${GREEN}[OK] Updated $CONF_FILE (merged [6.0] safely)${NC}"
 
-verify_installation() {
-    local wrapper="$REAL_HOME/.local/bin/wps-launch-dmy"
-    local et_desktop="$REAL_HOME/.local/share/applications/wps-office-et.desktop"
-
-    echo
-    echo "===== VERIFY WPS DMY LAUNCHER ====="
-    if [[ -x "$wrapper" ]] && grep -q 'LC_ALL="en_GB.UTF-8"' "$wrapper"; then
-        echo "[OK] Wrapper exists and exports LC_ALL=en_GB.UTF-8"
+    # 4.4 Phân quyền chuẩn lại cho user nếu script đang chạy bằng root/sudo
+    if [ "$EUID" -eq 0 ]; then
+        chown -R "$TARGET_USER:$TARGET_GROUP" "$BIN_DIR" "$APP_DIR" "$CONF_DIR" 2>/dev/null || true
+        USER_ID=$(id -u "$TARGET_USER" 2>/dev/null || true)
+        if [ -n "$USER_ID" ] && [ -S "/run/user/$USER_ID/bus" ]; then
+            sudo -u "$TARGET_USER" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$USER_ID/bus" update-desktop-database "$APP_DIR" 2>/dev/null || true
+            sudo -u "$TARGET_USER" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$USER_ID/bus" kbuildsycoca6 2>/dev/null || sudo -u "$TARGET_USER" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$USER_ID/bus" kbuildsycoca5 2>/dev/null || true
+        fi
     else
-        echo "[MISS] Wrapper missing or incorrect"
+        update-desktop-database "$APP_DIR" 2>/dev/null || true
+        kbuildsycoca6 2>/dev/null || kbuildsycoca5 2>/dev/null || true
     fi
+done
 
-    if [[ -f "$et_desktop" ]] && grep -q 'wps-launch-dmy.* /usr/bin/et' "$et_desktop" && grep -q '^DBusActivatable=false$' "$et_desktop"; then
-        echo "[OK] Spreadsheets desktop entry calls the wrapper; D-Bus activation disabled"
-        grep -E '^(Exec|DBusActivatable)=' "$et_desktop"
-    else
-        echo "[MISS] Spreadsheets desktop entry is not correctly patched"
-    fi
-
-    echo
-    echo "[INFO] This verifies launcher configuration, not a running WPS process."
-    echo "[INFO] Start WPS from the Applications menu, then check /proc/PID/environ."
-}
-
-# Main installation
-close_wps_after_confirmation
-ensure_locale
-install_launcher_wrapper
-
-LOCAL_APPS="$REAL_HOME/.local/share/applications"
-patch_desktop_file \
-    /usr/share/applications/wps-office-et.desktop \
-    "$LOCAL_APPS/wps-office-et.desktop" \
-    /usr/bin/et wps-office-et.desktop
-patch_desktop_file \
-    /usr/share/applications/wps-office-prometheus.desktop \
-    "$LOCAL_APPS/wps-office-prometheus.desktop" \
-    /usr/bin/wps wps-office-prometheus.desktop
-patch_desktop_file \
-    /usr/share/applications/wps-office-wps.desktop \
-    "$LOCAL_APPS/wps-office-wps.desktop" \
-    /usr/bin/wps wps-office-wps.desktop
-
-# Keep the existing spreadsheet separator preferences unchanged.
-KS_DIR="$REAL_HOME/.config/Kingsoft"
-KS_CONF="$KS_DIR/Office.conf"
-install -d -m 0755 -o "$REAL_USER" -g "$(id -gn "$REAL_USER")" "$KS_DIR"
-touch "$KS_CONF"
-python3 - "$KS_CONF" <<'PY'
-import configparser, sys
-path = sys.argv[1]
-cp = configparser.RawConfigParser()
-cp.optionxform = str
-cp.read(path, encoding="utf-8")
-if not cp.has_section("et"):
-    cp.add_section("et")
-cp.set("et", "UseSystemSeparators", "false")
-cp.set("et", "DecimalSeparator", ".")
-cp.set("et", "ThousandsSeparator", ",")
-with open(path, "w", encoding="utf-8") as f:
-    cp.write(f, space_around_delimiters=False)
-PY
-chown "$REAL_USER:$(id -gn "$REAL_USER")" "$KS_CONF"
-
-update-desktop-database "$LOCAL_APPS" 2>/dev/null || true
-if command -v kbuildsycoca6 >/dev/null 2>&1; then
-    runuser -u "$REAL_USER" -- env HOME="$REAL_HOME" kbuildsycoca6 --noincremental >/dev/null 2>&1 || true
-fi
-
-verify_installation
-
-echo
-echo "[DONE] WPS DMY launcher installed for $REAL_USER."
-echo "Open WPS Spreadsheets from the Applications menu."
-echo "If you use a pinned old taskbar icon, unpin it and pin the updated menu entry again."
+echo -e "${GREEN}[SUCCESS] Hoàn tất cấu hình định dạng ngày d/m/yyyy trên WPS Office 12!${NC}"
