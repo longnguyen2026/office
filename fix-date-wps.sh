@@ -19,29 +19,44 @@ if [ -z "$REAL_HOME" ] || [ ! -d "$REAL_HOME" ]; then
     exit 1
 fi
 
-# ==============================================================================
-# 0. KIEM TRA VA XAC NHAN DONG WPS OFFICE TRUOC KHI CHAY
-# ==============================================================================
-check_and_wait_wps() {
-    while pgrep -u "$REAL_USER" -f "/opt/kingsoft/wps-office" >/dev/null 2>&1; do
-        echo "=================================================================="
-        echo "[CANH BAO] Phat hien WPS Office dang mo tren tai khoan: $REAL_USER"
-        echo "Vui long luu file va dong toan bo cua so WPS truoc khi tiep tuc"
-        echo "de tranh mat du lieu hoac bi WPS ghi de lai file cau hinh."
-        echo "=================================================================="
+has_running_wps() {
+    pgrep -u "$REAL_USER" -f "/opt/kingsoft/wps-office" >/dev/null 2>&1
+}
 
-        if [ -r /dev/tty ]; then
-            read -r -p "Ban da dong WPS chua? Nhan [Enter] de kiem tra lai (hoac nhap 'n' de huy): " ans </dev/tty
-            if [[ "${ans,,}" == "n" || "${ans,,}" == "no" ]]; then
-                echo "[HUY] Da dung script theo yeu cau."
-                exit 0
-            fi
-        else
-            echo "[ERR] Khong co terminal tuong tac (/dev/tty). Hay dong WPS thu cong roi chay lai."
+# ==============================================================================
+# 0. HOI XAC NHAN DONG WPS (BAO VE FILE CHUA SAVE)
+# ==============================================================================
+confirm_wps_closed() {
+    while has_running_wps; do
+        echo "========================================================================"
+        echo "[CANH BAO] Dang co tien trinh WPS Office chay tren user: $REAL_USER"
+        echo "Co the dang mo file chua save! Vui long luu file va dong han WPS."
+        echo "========================================================================"
+
+        if [ ! -r /dev/tty ]; then
+            echo "[ERR] Phien chay khong co /dev/tty de hoi xac nhan. Hay dong WPS roi chay lai."
             exit 1
         fi
+
+        local reply=""
+        read -r -p "Ban da luu file va dong tat ca cua so WPS chua? [y/N]: " reply </dev/tty
+        case "${reply,,}" in
+            y|yes)
+                if has_running_wps; then
+                    echo "[CHO] Van con tien trinh WPS chua tat het, vui long dong them..."
+                fi
+                ;;
+            n|no|"")
+                echo "[DUNG] Da huy thao tac de ban luu file. Hay dong WPS roi chay lai lenh."
+                exit 0
+                ;;
+            *)
+                echo "[NHAC] Chi nhap 'y' (da dong WPS) hoac 'n' (huy de luu file)."
+                ;;
+        esac
     done
-    echo "[OK] Da xac nhan WPS Office da dong hoan toan."
+
+    echo "[OK] Khong con tien trinh WPS nao dang chay, tiep tuc cai dat."
     echo ""
 }
 
@@ -198,6 +213,6 @@ verify_date_fix() {
     fi
 }
 
-check_and_wait_wps
+confirm_wps_closed
 install_date_fix
 verify_date_fix
