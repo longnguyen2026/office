@@ -147,11 +147,11 @@ PY
 
     LOCAL_APPS="${REAL_HOME}/.local/share/applications"
     mkdir -p "$LOCAL_APPS"
-    for df in /usr/share/applications/wps-office-et.desktop /usr/share/applications/wps-office-prometheus.desktop; do
+    for df in /usr/share/applications/wps-office-et.desktop /usr/share/applications/wps-office-prometheus.desktop /usr/share/applications/wps-office-wps.desktop; do
         if [ -f "$df" ]; then
             base="$(basename "$df")"
             cp -f "$df" "$LOCAL_APPS/$base"
-            sed -i "s|^Exec=\([^[:space:]]*\)|Exec=env LC_TIME=${TARGET_LOCALE} \1|" "$LOCAL_APPS/$base"
+            sed -i "s|^Exec=\([^[:space:]]*\)|Exec=env LC_ALL=${TARGET_LOCALE} LANG=${TARGET_LOCALE} LANGUAGE=en_GB:en \1|" "$LOCAL_APPS/$base"
         fi
     done
     update-desktop-database "$LOCAL_APPS" 2>/dev/null || true
@@ -219,10 +219,10 @@ verify_date_fix() {
     fi
 
     ET_DESKTOP="${REAL_HOME}/.local/share/applications/wps-office-et.desktop"
-    if [ -f "$ET_DESKTOP" ] && grep -q "LC_TIME=${TARGET_LOCALE}" "$ET_DESKTOP"; then
+    if [ -f "$ET_DESKTOP" ] && grep -q "LC_ALL=${TARGET_LOCALE}" "$ET_DESKTOP"; then
         echo "[OK]   WPS Spreadsheets desktop -> $(grep -m1 '^Exec=' "$ET_DESKTOP")"
     else
-        echo "[MISS] WPS Spreadsheets desktop chua ep LC_TIME=${TARGET_LOCALE}"
+        echo "[MISS] WPS Spreadsheets desktop chua ep LC_ALL=${TARGET_LOCALE}"
     fi
 
     KS_CONF="${REAL_HOME}/.config/Kingsoft/Office.conf"
