@@ -42,7 +42,7 @@ stop_remaining_wps() {
 }
 
 # ==============================================================================
-# 0. HOI XAC NHAN 1 LAN KHI CO TIEN TRINH WPS DANG CHAY
+# 0. HOI XAC NHAN 1 LAN KHI CO TIEN TRINH WPS DANG CHAY (BAO VE FILE CHUA SAVE)
 # ==============================================================================
 confirm_wps_closed() {
     if ! has_running_wps; then
@@ -67,7 +67,7 @@ confirm_wps_closed() {
     case "${reply,,}" in
         y|yes)
             if has_running_wps; then
-                echo "[INFO] Dang tat cac tien trinh WPS con sot lai..."
+                echo "[INFO] Dang tat cac tien trinh WPS nen con sot lai..."
                 stop_remaining_wps
             fi
             echo "[OK] Da san sang tiep tuc cai dat."
