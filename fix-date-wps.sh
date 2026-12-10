@@ -2,6 +2,7 @@
 set -euo pipefail
 
 TARGET_LOCALE="en_GB.UTF-8"
+WPS_PROCS=("wps" "et" "wpp" "wpscloudsvr")
 
 # Xac dinh user thuong va thu muc home thuc te khi chay qua sudo
 REAL_USER="${SUDO_USER:-${USER:-}}"
@@ -19,17 +20,29 @@ if [ -z "$REAL_HOME" ] || [ ! -d "$REAL_HOME" ]; then
     exit 1
 fi
 
-# Chi kiem tra tien trinh binary thuc su cua WPS Office (tranh khop nham lenh bash/script)
 list_wps_pids() {
-    pgrep -u "$REAL_USER" -f "^/opt/kingsoft/wps-office/office6/(wps|et|wpp|wpscloudsvr)(\s|$)" 2>/dev/null || true
+    local proc pids=""
+    for proc in "${WPS_PROCS[@]}"; do
+        pids+=$(pgrep -u "$REAL_USER" -x "$proc" 2>/dev/null || true)
+        pids+=$'\n'
+    done
+    printf '%s\n' "$pids" | awk 'NF && !seen[$0]++'
 }
 
 has_running_wps() {
     [ -n "$(list_wps_pids)" ]
 }
 
+stop_remaining_wps() {
+    local proc
+    for proc in "${WPS_PROCS[@]}"; do
+        pkill -u "$REAL_USER" -x "$proc" 2>/dev/null || true
+    done
+    sleep 1
+}
+
 # ==============================================================================
-# 0. HOI XAC NHAN DONG WPS (BAO VE FILE CHUA SAVE)
+# 0. HOI XAC NHAN 1 LAN KHI CO TIEN TRINH WPS DANG CHAY
 # ==============================================================================
 confirm_wps_closed() {
     if ! has_running_wps; then
@@ -38,40 +51,33 @@ confirm_wps_closed() {
         return 0
     fi
 
-    while has_running_wps; do
-        echo "========================================================================"
-        echo "[CANH BAO] Phat hien WPS Office dang chay tren user: $REAL_USER"
-        echo "Cac PID WPS dang chay: $(list_wps_pids | tr '\n' ' ')"
-        echo "Hay luu file va dong tat ca cua so WPS truoc khi tiep tuc."
-        echo "========================================================================"
+    echo "========================================================================"
+    echo "[CANH BAO] Phat hien WPS Office dang chay tren user: $REAL_USER"
+    echo "PID dang chay: $(list_wps_pids | tr '\n' ' ')"
+    echo "Hay luu file va dong tat ca cua so WPS truoc khi tiep tuc."
+    echo "========================================================================"
 
-        if [ ! -r /dev/tty ]; then
-            echo "[ERR] Khong co /dev/tty de hoi xac nhan. Hay dong WPS roi chay lai."
-            exit 1
-        fi
+    if [ ! -r /dev/tty ]; then
+        echo "[ERR] Khong co /dev/tty de hoi xac nhan. Hay dong WPS roi chay lai."
+        exit 1
+    fi
 
-        local reply=""
-        read -r -p "Ban da luu file va dong WPS chua? Nhap 'y' de tiep tuc, 'n' de huy: " reply </dev/tty
-        case "${reply,,}" in
-            y|yes)
-                if has_running_wps; then
-                    echo "[THONG BAO] Van con tien trinh nen WPS chay, se dong cac tien trinh nen nay de ap dung cau hinh..."
-                    pkill -u "$REAL_USER" -f "^/opt/kingsoft/wps-office/office6/(wps|et|wpp|wpscloudsvr)(\s|$)" 2>/dev/null || true
-                    sleep 1
-                fi
-                ;;
-            n|no|"")
-                echo "[DUNG] Da huy de ban luu file. Hay dong WPS roi chay lai lenh."
-                exit 0
-                ;;
-            *)
-                echo "[NHAC] Chi nhap 'y' hoac 'n'."
-                ;;
-        esac
-    done
-
-    echo "[OK] Da dong hoan tat WPS, tiep tuc cai dat."
-    echo ""
+    local reply=""
+    read -r -p "Ban da luu file va dong WPS chua? Nhap 'y' de tiep tuc, 'n' de huy: " reply </dev/tty
+    case "${reply,,}" in
+        y|yes)
+            if has_running_wps; then
+                echo "[INFO] Dang tat cac tien trinh WPS con sot lai..."
+                stop_remaining_wps
+            fi
+            echo "[OK] Da san sang tiep tuc cai dat."
+            echo ""
+            ;;
+        *)
+            echo "[DUNG] Da huy de ban luu file. Hay dong WPS roi chay lai lenh."
+            exit 0
+            ;;
+    esac
 }
 
 # Nhan dien Linux Mint hoac Kubuntu
