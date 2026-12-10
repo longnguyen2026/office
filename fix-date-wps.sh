@@ -11,19 +11,19 @@ echo -e "${CYAN}========================================================${NC}"
 echo -e "${CYAN}   CẤU HÌNH ĐỊNH DẠNG NGÀY CHUẨN D/M/YYYY CHO WPS 12      ${NC}"
 echo -e "${CYAN}========================================================${NC}"
 
-# 1. Kiểm tra nếu WPS đang chạy (hữu ích khi chạy lẻ trực tiếp trên máy user)
-WPS_PROCS="wps|et|wpp|wpspdf|wpsoffice"
+# 1. Kiểm tra nếu WPS đang chạy
+WPS_PROCS="wps|et|wpp|wpspdf|wpsoffice|ksolaunch"
 if pgrep -xE "$WPS_PROCS" >/dev/null 2>&1; then
     echo -e "${YELLOW}[WARN] Phát hiện WPS Office đang mở. Cần đóng WPS để tránh ghi đè mất cấu hình.${NC}"
     if [ -r /dev/tty ]; then
         printf "Bạn có muốn đóng toàn bộ WPS Office ngay bây giờ không? [y/N]: " > /dev/tty
         read -r REPLY < /dev/tty
         if [[ "$REPLY" =~ ^[Yy]$ ]]; then
-            killall -9 wps et wpp wpspdf wpsoffice wpscloudsvr 2>/dev/null || true
+            killall -9 wps et wpp wpspdf wpsoffice ksolaunch wpscloudsvr 2>/dev/null || true
             sleep 1
             echo -e "${GREEN}[OK] Đã đóng toàn bộ tiến trình WPS Office.${NC}"
         else
-            echo -e "${RED}[ABORT] Hủy thao tác để bảo vệ dữ liệu đang mở. Vui lòng lưu file và chạy lại.${NC}"
+            echo -e "${RED}[ABORT] Hủy thao tác để bảo vệ dữ liệu đang mở.${NC}"
             exit 1
         fi
     else
@@ -34,7 +34,7 @@ else
     echo -e "${GREEN}[OK] No main WPS processes are running.${NC}"
 fi
 
-# 2. Đảm bảo hệ thống có locale en_GB.UTF-8 để ép định dạng nhập/hiển thị d/m/yyyy
+# 2. Kích hoạt locale en_GB.UTF-8 trên hệ thống
 if ! locale -a 2>/dev/null | grep -qiE '^en_GB\.utf-?8$'; then
     echo -e "${CYAN}[INFO] Đang kích hoạt locale en_GB.UTF-8...${NC}"
     if [ "$EUID" -eq 0 ]; then
@@ -46,7 +46,33 @@ if ! locale -a 2>/dev/null | grep -qiE '^en_GB\.utf-?8$'; then
     fi
 fi
 
-# 3. Xác định danh sách user cần cấu hình (tất cả user nếu chạy bằng root, hoặc user hiện tại)
+# 3. Tạo wrapper toàn hệ thống tại /usr/local/bin (ưu tiên cao hơn /usr/bin, chặn mọi cách mở WPS)
+echo -e "${CYAN}[INFO] Tạo wrapper toàn hệ thống tại /usr/local/bin...${NC}"
+for app in wps et wpp wpspdf; do
+    if [ -x "/usr/bin/$app" ]; then
+        WRAPPER_SYS="/usr/local/bin/$app"
+        if [ "$EUID" -eq 0 ]; then
+            cat << EOF > "$WRAPPER_SYS"
+#!/bin/bash
+export LC_TIME="en_GB.UTF-8"
+export LC_NUMERIC="en_US.UTF-8"
+exec /usr/bin/$app "\$@"
+EOF
+            chmod +x "$WRAPPER_SYS"
+        else
+            sudo bash -c "cat << 'EOF' > '$WRAPPER_SYS'
+#!/bin/bash
+export LC_TIME=\"en_GB.UTF-8\"
+export LC_NUMERIC=\"en_US.UTF-8\"
+exec /usr/bin/$app \"\$@\"
+EOF
+chmod +x '$WRAPPER_SYS'"
+        fi
+        echo -e "${GREEN}[OK] Installed global wrapper: $WRAPPER_SYS${NC}"
+    fi
+done
+
+# 4. Xác định danh sách user cần cấu hình
 TARGET_HOMES=()
 if [ "$EUID" -eq 0 ]; then
     for dir in /home/*; do
@@ -58,37 +84,26 @@ else
     TARGET_HOMES+=("$HOME")
 fi
 
-# 4. Áp dụng wrapper, vá .desktop và ghi Office.conf an toàn cho từng user
+# 5. Vá các file .desktop (kể cả desktop shortcut nếu có) & cập nhật Office.conf cho từng user
 for USER_HOME in "${TARGET_HOMES[@]}"; do
     TARGET_USER=$(basename "$USER_HOME")
     TARGET_GROUP=$(id -gn "$TARGET_USER" 2>/dev/null || echo "$TARGET_USER")
 
-    # 4.1 Tạo wrapper wps-launch-dmy
-    BIN_DIR="$USER_HOME/.local/bin"
-    WRAPPER="$BIN_DIR/wps-launch-dmy"
-    mkdir -p "$BIN_DIR"
-    cat << 'EOF' > "$WRAPPER"
-#!/bin/bash
-export LC_TIME="en_GB.UTF-8"
-export LC_NUMERIC="en_US.UTF-8"
-exec "$@"
-EOF
-    chmod +x "$WRAPPER"
-    echo -e "${GREEN}[OK] Installed wrapper: $WRAPPER${NC}"
+    # Dọn wrapper cũ ở ~/.local/bin nếu có để tránh rối
+    rm -f "$USER_HOME/.local/bin/wps-launch-dmy"
 
-    # 4.2 Vá các file .desktop của WPS sang chạy qua wrapper
     APP_DIR="$USER_HOME/.local/share/applications"
     mkdir -p "$APP_DIR"
-    for sys_desktop in /usr/share/applications/wps-office-*.desktop; do
+    for sys_desktop in /usr/share/applications/*wps*.desktop; do
         [ -f "$sys_desktop" ] || continue
         base_name=$(basename "$sys_desktop")
         local_desktop="$APP_DIR/$base_name"
         cp -f "$sys_desktop" "$local_desktop"
-        sed -i "s|^Exec=\(/usr/bin/\)\?\(wps\|et\|wpp\|wpspdf\)|Exec=$WRAPPER /usr/bin/\2|g" "$local_desktop"
+        sed -i 's|^Exec=/usr/bin/\(wps\|et\|wpp\|wpspdf\)|Exec=/usr/local/bin/\1|g' "$local_desktop"
         echo -e "${GREEN}[OK] Patched $local_desktop${NC}"
     done
 
-    # 4.3 Cập nhật Office.conf (dùng strict=False để gộp section [6.0] trùng lặp)
+    # Cập nhật Office.conf (dùng strict=False để gộp section [6.0] trùng lặp)
     CONF_DIR="$USER_HOME/.config/Kingsoft"
     CONF_FILE="$CONF_DIR/Office.conf"
     mkdir -p "$CONF_DIR"
@@ -120,9 +135,8 @@ PYEOF
 
     echo -e "${GREEN}[OK] Updated $CONF_FILE (merged [6.0] safely)${NC}"
 
-    # 4.4 Phân quyền chuẩn lại cho user nếu script đang chạy bằng root/sudo
     if [ "$EUID" -eq 0 ]; then
-        chown -R "$TARGET_USER:$TARGET_GROUP" "$BIN_DIR" "$APP_DIR" "$CONF_DIR" 2>/dev/null || true
+        chown -R "$TARGET_USER:$TARGET_GROUP" "$APP_DIR" "$CONF_DIR" 2>/dev/null || true
         USER_ID=$(id -u "$TARGET_USER" 2>/dev/null || true)
         if [ -n "$USER_ID" ] && [ -S "/run/user/$USER_ID/bus" ]; then
             sudo -u "$TARGET_USER" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$USER_ID/bus" update-desktop-database "$APP_DIR" 2>/dev/null || true
