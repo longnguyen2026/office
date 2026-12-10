@@ -1,53 +1,110 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-echo "=== Cấu hình mặc định d/m/yyyy cho hệ thống & WPS Spreadsheets 12 trên Linux Mint ==="
+# 1. Xác định user thực khi chạy qua sudo
+TARGET_USER="${SUDO_USER:-${USER:-$(id -un)}}"
+TARGET_HOME="$(getent passwd "$TARGET_USER" | cut -d: -f6)"
+[ -n "$TARGET_HOME" ] || TARGET_HOME="$HOME"
 
-# 1. Chọn locale dùng ngày/tháng chuẩn DMY (ưu tiên vi_VN.UTF-8 nếu có, fallback en_GB.UTF-8)
+# 2. Đọc thông tin hệ điều hành
+OS_ID=""
+OS_NAME=""
+if [ -r /etc/os-release ]; then
+  # shellcheck disable=SC1091
+  . /etc/os-release
+  OS_ID="${ID:-}"
+  OS_NAME="${PRETTY_NAME:-}"
+fi
+
+DESKTOP_ENV="${XDG_CURRENT_DESKTOP:-}${KDE_SESSION_VERSION:-}"
+
+DISTRO="unknown"
+if echo "$OS_ID $OS_NAME" | grep -qiE "linuxmint|mint"; then
+  DISTRO="mint"
+elif echo "$OS_ID $OS_NAME $DESKTOP_ENV" | grep -qiE "kubuntu|kde|plasma"; then
+  DISTRO="kubuntu"
+elif [ "$OS_ID" = "ubuntu" ]; then
+  DISTRO="kubuntu"
+fi
+
+echo "Phát hiện hệ điều hành: ${OS_NAME:-$OS_ID} -> Nhánh cấu hình: ${DISTRO}"
+
+# 3. Chọn locale chuẩn DMY và bật nếu chưa có
 TARGET_LOCALE="en_GB.UTF-8"
-if locale -a 2>/dev/null | grep -qi "^en_GB\.utf-\?8$"; then
-  TARGET_LOCALE="en_GB.UTF-8"
-elif locale -a 2>/dev/null | grep -qi "^vi_VN\.utf-\?8$"; then
+if ! locale -a 2>/dev/null | grep -qi "^en_GB\.utf-\?8$" && locale -a 2>/dev/null | grep -qi "^vi_VN\.utf-\?8$"; then
   TARGET_LOCALE="vi_VN.UTF-8"
 fi
 
 if ! locale -a 2>/dev/null | grep -qi "^${TARGET_LOCALE%%.*}\.utf-\?8$"; then
-  echo "Đang bật locale ${TARGET_LOCALE}..."
-  sudo sed -i "s/^# *${TARGET_LOCALE}/${TARGET_LOCALE}/" /etc/locale.gen
-  sudo locale-gen "$TARGET_LOCALE"
+  if [ -f /etc/locale.gen ]; then
+    sed -i "s/^#\s*${TARGET_LOCALE}/${TARGET_LOCALE}/" /etc/locale.gen
+    grep -q "^${TARGET_LOCALE}" /etc/locale.gen || echo "${TARGET_LOCALE} UTF-8" >> /etc/locale.gen
+  fi
+  locale-gen "$TARGET_LOCALE"
 fi
 
-# 2. Ghi LC_TIME vào ~/.profile để áp dụng cho phiên đăng nhập người dùng
-PROFILE_FILE="$HOME/.profile"
-if ! grep -q "LC_TIME=$TARGET_LOCALE" "$PROFILE_FILE" 2>/dev/null; then
+# 4. Cấu hình chung cho user
+PROFILE_FILE="${TARGET_HOME}/.profile"
+if ! grep -q "LC_TIME=${TARGET_LOCALE}" "$PROFILE_FILE" 2>/dev/null; then
   {
     echo ""
-    echo "# Cấu hình định dạng ngày tháng DMY cho phiên người dùng & WPS"
-    echo "export LC_TIME=\"$TARGET_LOCALE\""
+    echo "# Cấu hình chuẩn ngày tháng DMY"
+    echo "export LC_TIME=\"${TARGET_LOCALE}\""
   } >> "$PROFILE_FILE"
+  chown "${TARGET_USER}:${TARGET_USER}" "$PROFILE_FILE" 2>/dev/null || true
 fi
 
-# 3. Tạo wrapper tại /usr/local/bin/wps để trỏ tới bản thực thi WPS thật và ép locale
+# 5. Nhánh riêng cho Kubuntu (KDE Plasma) vs Linux Mint
+case "$DISTRO" in
+  kubuntu)
+    KDE_CFG_DIR="${TARGET_HOME}/.config"
+    KDE_LOCALE_RC="${KDE_CFG_DIR}/plasma-localerc"
+    mkdir -p "$KDE_CFG_DIR"
+    if [ ! -f "$KDE_LOCALE_RC" ]; then
+      cat > "$KDE_LOCALE_RC" <<EOF
+[Formats]
+LC_TIME=${TARGET_LOCALE}
+EOF
+    elif grep -q "^\[Formats\]" "$KDE_LOCALE_RC"; then
+      if grep -q "^LC_TIME=" "$KDE_LOCALE_RC"; then
+        sed -i "s/^LC_TIME=.*/LC_TIME=${TARGET_LOCALE}/" "$KDE_LOCALE_RC"
+      else
+        sed -i "/^\[Formats\]/a LC_TIME=${TARGET_LOCALE}" "$KDE_LOCALE_RC"
+      fi
+    else
+      printf "\n[Formats]\nLC_TIME=%s\n" "$TARGET_LOCALE" >> "$KDE_LOCALE_RC"
+    fi
+    chown -R "${TARGET_USER}:${TARGET_USER}" "$KDE_CFG_DIR" 2>/dev/null || true
+    ;;
+  mint|*)
+    # Linux Mint dùng cấu hình ~/.profile và wrapper WPS chuẩn
+    :
+    ;;
+esac
+
+# 6. Tạo wrapper cho WPS 12
 REAL_WPS="/usr/bin/wps"
 if [ ! -x "$REAL_WPS" ] && [ -x "/opt/kingsoft/wps-office/office6/wps" ]; then
   REAL_WPS="/opt/kingsoft/wps-office/office6/wps"
 fi
 
-sudo tee /usr/local/bin/wps >/dev/null <<EOF
+cat > /usr/local/bin/wps <<EOF
 #!/usr/bin/env bash
 export LC_TIME="${TARGET_LOCALE}"
 export LC_ALL="${TARGET_LOCALE}"
 export LANG="${TARGET_LOCALE}"
 exec "${REAL_WPS}" "\$@"
 EOF
-sudo chmod +x /usr/local/bin/wps
+chmod +x /usr/local/bin/wps
 
-# 4. Tạo file mẫu (.xlsx) có sẵn định dạng hiển thị d/m/yyyy cho các ô ngày
-TEMPLATE_DIR="$HOME/.local/share/wps-templates"
-TEMPLATE_FILE="$TEMPLATE_DIR/template_d_m_yyyy.xlsx"
+# 7. Tạo file mẫu .xlsx có định dạng d/m/yyyy nếu có python3 + openpyxl
+TEMPLATE_DIR="${TARGET_HOME}/.local/share/wps-templates"
+TEMPLATE_FILE="${TEMPLATE_DIR}/template_d_m_yyyy.xlsx"
 mkdir -p "$TEMPLATE_DIR"
+chown -R "${TARGET_USER}:${TARGET_USER}" "${TARGET_HOME}/.local/share" 2>/dev/null || true
 
-python3 - "$TEMPLATE_FILE" <<'PYEOF'
+if python3 -c "import openpyxl" 2>/dev/null; then
+  python3 - "$TEMPLATE_FILE" <<'PYEOF'
 import datetime
 import sys
 import openpyxl
@@ -64,7 +121,8 @@ for idx in range(60):
 
 ws.column_dimensions["A"].width = 14
 wb.save(out_path)
-print("Đã tạo file mẫu chuẩn d/m/yyyy tại:", out_path)
 PYEOF
+  chown "${TARGET_USER}:${TARGET_USER}" "$TEMPLATE_FILE" 2>/dev/null || true
+fi
 
-echo "Hoàn tất! Hãy đăng xuất/đăng nhập lại phiên Linux Mint hoặc mở WPS để kiểm tra."
+echo "Xong nhánh [${DISTRO}] với locale ${TARGET_LOCALE}. Đăng xuất/đăng nhập lại để áp dụng đầy đủ."
