@@ -2,7 +2,7 @@
 set -euo pipefail
 
 TARGET_LOCALE="en_GB.UTF-8"
-WPS_PROCS=("wps" "et" "wpp" "wpscloudsvr")
+WPS_PROCS=("wpsoffice" "wps" "et" "wpp" "wpscloudsvr")
 
 # Xac dinh user thuong va thu muc home thuc te khi chay qua sudo
 REAL_USER="${SUDO_USER:-${USER:-}}"
@@ -33,18 +33,19 @@ has_running_wps() {
     [ -n "$(list_wps_pids)" ]
 }
 
-stop_remaining_wps() {
+force_close_wps() {
     local proc
     for proc in "${WPS_PROCS[@]}"; do
         pkill -u "$REAL_USER" -x "$proc" 2>/dev/null || true
     done
+    pkill -u "$REAL_USER" -f "/opt/kingsoft/wps-office/office6/" 2>/dev/null || true
     sleep 1
 }
 
 # ==============================================================================
-# 0. HOI XAC NHAN 1 LAN KHI CO TIEN TRINH WPS DANG CHAY (BAO VE FILE CHUA SAVE)
+# 0. HOI XAC NHAN TRUOC KHI DONG WPS & CHAY CAI DAT
 # ==============================================================================
-confirm_wps_closed() {
+confirm_and_close_wps() {
     if ! has_running_wps; then
         echo "[OK] Khong co tien trinh WPS nao dang chay."
         echo ""
@@ -54,7 +55,8 @@ confirm_wps_closed() {
     echo "========================================================================"
     echo "[CANH BAO] Phat hien WPS Office dang chay tren user: $REAL_USER"
     echo "PID dang chay: $(list_wps_pids | tr '\n' ' ')"
-    echo "Hay luu file va dong tat ca cua so WPS truoc khi tiep tuc."
+    echo "Neu chon 'y', script se dong tat ca tien trinh WPS de ap dung cau hinh."
+    echo "Neu con file chua save, hay chon 'n' de luu file va dong WPS truoc."
     echo "========================================================================"
 
     if [ ! -r /dev/tty ]; then
@@ -63,14 +65,12 @@ confirm_wps_closed() {
     fi
 
     local reply=""
-    read -r -p "Ban da luu file va dong WPS chua? Nhap 'y' de tiep tuc, 'n' de huy: " reply </dev/tty
+    read -r -p "Tiep tuc dong WPS va cai dat? [y/N]: " reply </dev/tty
     case "${reply,,}" in
         y|yes)
-            if has_running_wps; then
-                echo "[INFO] Dang tat cac tien trinh WPS nen con sot lai..."
-                stop_remaining_wps
-            fi
-            echo "[OK] Da san sang tiep tuc cai dat."
+            echo "[INFO] Dang dong tat ca tien trinh WPS cua $REAL_USER..."
+            force_close_wps
+            echo "[OK] Da dong WPS, tiep tuc cai dat."
             echo ""
             ;;
         *)
@@ -233,6 +233,6 @@ verify_date_fix() {
     fi
 }
 
-confirm_wps_closed
+confirm_and_close_wps
 install_date_fix
 verify_date_fix
