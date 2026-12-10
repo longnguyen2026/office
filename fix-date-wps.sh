@@ -19,6 +19,32 @@ if [ -z "$REAL_HOME" ] || [ ! -d "$REAL_HOME" ]; then
     exit 1
 fi
 
+# ==============================================================================
+# 0. KIEM TRA VA XAC NHAN DONG WPS OFFICE TRUOC KHI CHAY
+# ==============================================================================
+check_and_wait_wps() {
+    while pgrep -u "$REAL_USER" -f "/opt/kingsoft/wps-office" >/dev/null 2>&1; do
+        echo "=================================================================="
+        echo "[CANH BAO] Phat hien WPS Office dang mo tren tai khoan: $REAL_USER"
+        echo "Vui long luu file va dong toan bo cua so WPS truoc khi tiep tuc"
+        echo "de tranh mat du lieu hoac bi WPS ghi de lai file cau hinh."
+        echo "=================================================================="
+
+        if [ -r /dev/tty ]; then
+            read -r -p "Ban da dong WPS chua? Nhan [Enter] de kiem tra lai (hoac nhap 'n' de huy): " ans </dev/tty
+            if [[ "${ans,,}" == "n" || "${ans,,}" == "no" ]]; then
+                echo "[HUY] Da dung script theo yeu cau."
+                exit 0
+            fi
+        else
+            echo "[ERR] Khong co terminal tuong tac (/dev/tty). Hay dong WPS thu cong roi chay lai."
+            exit 1
+        fi
+    done
+    echo "[OK] Da xac nhan WPS Office da dong hoan toan."
+    echo ""
+}
+
 # Nhan dien Linux Mint hoac Kubuntu
 DISTRO_ID="unknown"
 if [ -f /etc/os-release ]; then
@@ -119,7 +145,6 @@ PY
     [ "$DISTRO_ID" = "kubuntu" ] && [ -f "${REAL_HOME}/.config/plasma-localerc" ] && \
         chown "${REAL_USER}:${REAL_USER}" "${REAL_HOME}/.config/plasma-localerc" || true
 
-    pkill -u "$REAL_USER" -f "/opt/kingsoft/wps-office" 2>/dev/null || true
     echo "-> Da xong buoc cai dat."
     echo ""
 }
@@ -173,5 +198,6 @@ verify_date_fix() {
     fi
 }
 
+check_and_wait_wps
 install_date_fix
 verify_date_fix
