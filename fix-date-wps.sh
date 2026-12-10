@@ -3,10 +3,10 @@ set -euo pipefail
 
 # 1. Xác định user thực khi chạy qua sudo
 TARGET_USER="${SUDO_USER:-${USER:-$(id -un)}}"
-TARGET_HOME="$(getent passwd "$TARGET_USER" | cut -d: -f6)"
-[ -n "$TARGET_HOME" ] || TARGET_HOME="$HOME"
+TARGET_HOME="$(getent passwd "$TARGET_USER" 2>/dev/null | cut -d: -f6 || true)"
+[ -n "${TARGET_HOME:-}" ] || TARGET_HOME="$HOME"
 
-# 2. Đọc thông tin hệ điều hành
+# 2. Nhận diện hệ điều hành (Linux Mint vs Kubuntu)
 OS_ID=""
 OS_NAME=""
 if [ -r /etc/os-release ]; then
@@ -29,30 +29,31 @@ fi
 
 echo "Phát hiện hệ điều hành: ${OS_NAME:-$OS_ID} -> Nhánh cấu hình: ${DISTRO}"
 
-# 3. Chọn locale chuẩn DMY và bật nếu chưa có
+# 3. Chuẩn bị locale DMY (ưu tiên en_GB.UTF-8, fallback vi_VN.UTF-8 nếu đã có sẵn)
 TARGET_LOCALE="en_GB.UTF-8"
-if ! locale -a 2>/dev/null | grep -qi "^en_GB\.utf-\?8$" && locale -a 2>/dev/null | grep -qi "^vi_VN\.utf-\?8$"; then
+if ! locale -a 2>/dev/null | grep -qi "en_GB" && locale -a 2>/dev/null | grep -qi "vi_VN"; then
   TARGET_LOCALE="vi_VN.UTF-8"
 fi
 
 if ! locale -a 2>/dev/null | grep -qi "^${TARGET_LOCALE%%.*}\.utf-\?8$"; then
   if [ -f /etc/locale.gen ]; then
     sed -i "s/^#\s*${TARGET_LOCALE}/${TARGET_LOCALE}/" /etc/locale.gen
-    grep -q "^${TARGET_LOCALE}" /etc/locale.gen || echo "${TARGET_LOCALE} UTF-8" >> /etc/locale.gen
+    grep -qE "^#?\s*${TARGET_LOCALE}(\s|$)" /etc/locale.gen || echo "${TARGET_LOCALE} UTF-8" >> /etc/locale.gen
   fi
-  locale-gen "$TARGET_LOCALE"
+  locale-gen "$TARGET_LOCALE" || true
 fi
 
-# 4. Cấu hình chung cho user
+# 4. Ghi LC_TIME vào ~/.profile của user thực
 PROFILE_FILE="${TARGET_HOME}/.profile"
+touch "$PROFILE_FILE"
 if ! grep -q "LC_TIME=${TARGET_LOCALE}" "$PROFILE_FILE" 2>/dev/null; then
   {
     echo ""
     echo "# Cấu hình chuẩn ngày tháng DMY"
     echo "export LC_TIME=\"${TARGET_LOCALE}\""
   } >> "$PROFILE_FILE"
-  chown "${TARGET_USER}:${TARGET_USER}" "$PROFILE_FILE" 2>/dev/null || true
 fi
+chown "${TARGET_USER}:${TARGET_USER}" "$PROFILE_FILE" 2>/dev/null || true
 
 # 5. Nhánh riêng cho Kubuntu (KDE Plasma) vs Linux Mint
 case "$DISTRO" in
@@ -77,25 +78,35 @@ EOF
     chown -R "${TARGET_USER}:${TARGET_USER}" "$KDE_CFG_DIR" 2>/dev/null || true
     ;;
   mint|*)
-    # Linux Mint dùng cấu hình ~/.profile và wrapper WPS chuẩn
     :
     ;;
 esac
 
-# 6. Tạo wrapper cho WPS 12
-REAL_WPS="/usr/bin/wps"
-if [ ! -x "$REAL_WPS" ] && [ -x "/opt/kingsoft/wps-office/office6/wps" ]; then
-  REAL_WPS="/opt/kingsoft/wps-office/office6/wps"
-fi
+# 6. Tạo wrapper /usr/local/bin/wps trỏ đúng binary thực tế (tránh tự gọi lặp)
+REAL_WPS=""
+for candidate in "/opt/kingsoft/wps-office/office6/wps" "/usr/bin/wps"; do
+  if [ -x "$candidate" ]; then
+    # Tránh trỏ vào chính /usr/local/bin/wps
+    resolved="$(readlink -f "$candidate" 2>/dev/null || echo "$candidate")"
+    if [ "$resolved" != "/usr/local/bin/wps" ] && [ "$candidate" != "/usr/local/bin/wps" ]; then
+      REAL_WPS="$candidate"
+      break
+    fi
+  fi
+done
 
-cat > /usr/local/bin/wps <<EOF
+if [ -n "$REAL_WPS" ]; then
+  cat > /usr/local/bin/wps <<EOF
 #!/usr/bin/env bash
 export LC_TIME="${TARGET_LOCALE}"
 export LC_ALL="${TARGET_LOCALE}"
 export LANG="${TARGET_LOCALE}"
 exec "${REAL_WPS}" "\$@"
 EOF
-chmod +x /usr/local/bin/wps
+  chmod +x /usr/local/bin/wps
+else
+  echo "Cảnh báo: Không tìm thấy file thực thi WPS gốc, bỏ qua tạo wrapper."
+fi
 
 # 7. Tạo file mẫu .xlsx có định dạng d/m/yyyy nếu có python3 + openpyxl
 TEMPLATE_DIR="${TARGET_HOME}/.local/share/wps-templates"
