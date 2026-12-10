@@ -3,6 +3,11 @@
 curl -fsSL https://raw.githubusercontent.com/longnguyen2026/office/main/wps.sh | sudo bash
 ````
 
+## Cập nhật lỗi nhảy font khi gõ tiếng việt trên WPS:
+````bash
+curl -fsSL https://raw.githubusercontent.com/longnguyen2026/office/main/font-wps.sh | sudo bash
+````
+
 ## Định dạng d/m/yyyy trên WPS:
 ````bash
 curl -fsSL https://raw.githubusercontent.com/longnguyen2026/office/main/fix-date-wps.sh | sudo bash
