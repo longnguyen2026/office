@@ -2,6 +2,12 @@
 ````bash
 curl -fsSL https://raw.githubusercontent.com/longnguyen2026/office/main/wps.sh | sudo bash
 ````
+
+## Định dạng d/m/yyyy trên WPS:
+````bash
+curl -fsSL https://raw.githubusercontent.com/longnguyen2026/office/main/fix-date-wps.sh | sudo bash
+````
+
 Lệnh cài add-in đổi số thành chữ
 ````bash
 curl -fsSL https://raw.githubusercontent.com/longnguyen2026/office/main/doiso-wps.sh | sudo bash
