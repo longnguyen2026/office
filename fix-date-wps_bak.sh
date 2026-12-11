@@ -215,7 +215,131 @@ verify_installation() {
 
     echo
     echo "[INFO] This verifies launcher configuration, not a running WPS process."
-    echo "[INFO] Start WPS from the Applications menu, then check /proc/PID/environ."
+    echo "[INFO] Start WPS from the Applications m#!/usr/bin/env bash
+set -euo pipefail
+
+TARGET_LOCALE="en_GB.UTF-8"
+WPS_PROCS=("wpsoffice" "wps" "et" "wpp" "wpscloudsvr")
+
+# Identify the desktop user when this installer is run with sudo.
+REAL_USER="${SUDO_USER:-${USER:-}}"
+if [[ -z "$REAL_USER" || "$REAL_USER" == "root" ]]; then
+    REAL_USER="$(logname 2>/dev/null || true)"
+fi
+if [[ -z "$REAL_USER" || "$REAL_USER" == "root" ]]; then
+    echo "[ERR] Cannot identify the normal user. Run with: sudo bash $0"
+    exit 1
+fi
+
+REAL_HOME="$(getent passwd "$REAL_USER" | cut -d: -f6)"
+if [[ -z "$REAL_HOME" || ! -d "$REAL_HOME" ]]; then
+    echo "[ERR] Cannot find home directory for $REAL_USER"
+    exit 1
+fi
+
+list_wps_pids() {
+    local proc
+    for proc in "${WPS_PROCS[@]}"; do
+        pgrep -u "$REAL_USER" -x "$proc" 2>/dev/null || true
+    done | awk 'NF && !seen[$0]++'
+}
+
+has_running_wps() {
+    [[ -n "$(list_wps_pids)" ]]
+}
+
+close_wps_after_confirmation() {
+    if ! has_running_wps; then
+        echo "[OK] No main WPS processes are running."
+        return
+    fi
+
+    echo "=================================================================="
+    echo "[WARNING] WPS is running for user: $REAL_USER"
+    echo "PIDs: $(list_wps_pids | tr '\n' ' ')"
+    echo "The installer needs to close WPS once so the next launch starts"
+    echo "with the new locale. Save all documents before continuing."
+    echo "=================================================================="
+    if [[ ! -r /dev/tty ]]; then
+        echo "[ERR] No interactive terminal. Close WPS manually and run again."
+        exit 1
+    fi
+
+    local reply=""
+    read -r -p "Close WPS and continue? [y/N]: " reply </dev/tty
+    case "${reply,,}" in
+        y|yes)
+            echo "[INFO] Sending TERM to WPS..."
+            local proc
+            for proc in "${WPS_PROCS[@]}"; do
+                pkill -TERM -u "$REAL_USER" -x "$proc" 2>/dev/null || true
+            done
+            # Wait up to 8 seconds for WPS to exit normally.
+            for _ in {1..8}; do
+                has_running_wps || break
+#!/usr/bin/env bash
+set -euo pipefail
+
+TARGET_LOCALE="en_GB.UTF-8"
+WPS_PROCS=("wpsoffice" "wps" "et" "wpp" "wpscloudsvr")
+
+# Identify the desktop user when this installer is run with sudo.
+REAL_USER="${SUDO_USER:-${USER:-}}"
+if [[ -z "$REAL_USER" || "$REAL_USER" == "root" ]]; then
+    REAL_USER="$(logname 2>/dev/null || true)"
+fi
+if [[ -z "$REAL_USER" || "$REAL_USER" == "root" ]]; then
+    echo "[ERR] Cannot identify the normal user. Run with: sudo bash $0"
+    exit 1
+fi
+
+REAL_HOME="$(getent passwd "$REAL_USER" | cut -d: -f6)"
+if [[ -z "$REAL_HOME" || ! -d "$REAL_HOME" ]]; then
+    echo "[ERR] Cannot find home directory for $REAL_USER"
+    exit 1
+fi
+
+list_wps_pids() {
+    local proc
+    for proc in "${WPS_PROCS[@]}"; do
+        pgrep -u "$REAL_USER" -x "$proc" 2>/dev/null || true
+    done | awk 'NF && !seen[$0]++'
+}
+
+has_running_wps() {
+    [[ -n "$(list_wps_pids)" ]]
+}
+
+close_wps_after_confirmation() {
+    if ! has_running_wps; then
+        echo "[OK] No main WPS processes are running."
+        return
+    fi
+
+    echo "=================================================================="
+    echo "[WARNING] WPS is running for user: $REAL_USER"
+    echo "PIDs: $(list_wps_pids | tr '\n' ' ')"
+    echo "The installer needs to close WPS once so the next launch starts"
+    echo "with the new locale. Save all documents before continuing."
+    echo "=================================================================="
+    if [[ ! -r /dev/tty ]]; then
+        echo "[ERR] No interactive terminal. Close WPS manually and run again."
+        exit 1
+    fi
+
+    local reply=""
+    read -r -p "Close WPS and continue? [y/N]: " reply </dev/tty
+    case "${reply,,}" in
+        y|yes)
+            echo "[INFO] Sending TERM to WPS..."
+            local proc
+            for proc in "${WPS_PROCS[@]}"; do
+                pkill -TERM -u "$REAL_USER" -x "$proc" 2>/dev/null || true
+            done
+            # Wait up to 8 seconds for WPS to exit normally.
+            for _ in {1..8}; do
+                has_running_wps || break
+enu, then check /proc/PID/environ."
 }
 
 # Main installation
