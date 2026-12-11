@@ -54,10 +54,27 @@ for f in "${CORE_FONTS[@]}"; do
 done
 
 # 3. Tải & cài bộ ClearType Fonts (Calibri, Cambria, Consolas...)
-echo -e "${YELLOW}[3/5] Đang tải và cài đặt bộ ClearType Fonts (Calibri, Cambria...)...${NC}"
-if curl -fsSL "https://archive.org/download/PowerPointViewer_201801/PowerPointViewer.exe" -o "$TMP_DIR/ppviewer.exe"; then
-    cabextract -q -L -F "ppviewer.cab" -d "$TMP_DIR" "$TMP_DIR/ppviewer.exe" >/dev/null 2>&1 || true
-    cabextract -q -L -F "*.ttf" -d "$MS_FONT_DIR" "$TMP_DIR/ppviewer.cab" >/dev/null 2>&1 || true
+echo -e "${YELLOW}[3/5] Đang tải và cài bộ ClearType Fonts (Calibri, Cambria...)...${NC}"
+PPVIEWER_URL="https://archive.org/download/PowerPointViewer_201801/PowerPointViewer.exe"
+PPVIEWER_EXE="$TMP_DIR/ppviewer.exe"
+PPVIEWER_CAB="$TMP_DIR/ppviewer.cab"
+
+# Có timeout và retry để tránh curl chờ vô thời hạn; hiện thanh tiến trình tải.
+if curl -fL --connect-timeout 15 --max-time 180 --retry 2 --retry-delay 3 \
+    --progress-bar "$PPVIEWER_URL" -o "$PPVIEWER_EXE"; then
+    if [[ -s "$PPVIEWER_EXE" ]] && \
+       cabextract -q -L -F "ppviewer.cab" -d "$TMP_DIR" "$PPVIEWER_EXE" >/dev/null 2>&1 && \
+       [[ -s "$PPVIEWER_CAB" ]]; then
+        if cabextract -q -L -F "*.ttf" -d "$MS_FONT_DIR" "$PPVIEWER_CAB" >/dev/null 2>&1; then
+            echo -e "${GREEN}[SUCCESS] Đã giải nén bộ ClearType Fonts.${NC}"
+        else
+            echo -e "${YELLOW}[CẢNH BÁO] Không trích xuất được font TTF từ ppviewer.cab; tiếp tục các bước còn lại.${NC}"
+        fi
+    else
+        echo -e "${YELLOW}[CẢNH BÁO] Không giải nén được ppviewer.cab; bỏ qua ClearType Fonts và tiếp tục.${NC}"
+    fi
+else
+    echo -e "${YELLOW}[CẢNH BÁO] Tải ClearType Fonts thất bại hoặc quá thời gian; bỏ qua bước 3 và tiếp tục bước 4.${NC}"
 fi
 
 # Dọn file rác không phải font trong thư mục ms-fonts
