@@ -138,7 +138,9 @@ fi
 
 # 11. Vá lỗi nhảy font khi gõ tiếng Việt trên WPS
 echo -e "${CYAN}[INFO] Cập nhật bản vá lỗi nhảy font tiếng Việt (font-wps.sh)...${NC}"
-curl -fsSL "https://raw.githubusercontent.com/longnguyen2026/office/main/font-wps.sh?nocache=$RANDOM" | bash -s || true
+curl -fsSL --retry 2 --connect-timeout 15 \
+    "https://raw.githubusercontent.com/longnguyen2026/office/main/font-wps.sh?nocache=$(date +%s)" \
+    | bash -s || true
 
 # 12. Cấu hình định dạng ngày chuẩn d/m/yyyy trên WPS
 echo -e "${CYAN}[INFO] Cập nhật định dạng ngày d/m/yyyy trên WPS (fix-date-wps.sh)...${NC}"
