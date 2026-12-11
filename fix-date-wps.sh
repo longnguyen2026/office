@@ -237,10 +237,8 @@ patch_desktop_file \
     "$LOCAL_APPS/wps-office-wps.desktop" \
     /usr/bin/wps wps-office-wps.desktop
 
-# Do not parse or rewrite Office.conf here.
-# WPS may legitimately store repeated version sections (for example [6.0]);
-# Python configparser rejects those duplicates and rewriting the file could
-# destroy WPS/add-in settings. Date parsing is controlled by the launcher locale.
+# Do not edit Office.conf here. WPS may contain duplicate sections;
+# the DMY launcher only needs the locale environment. Preserve user settings.
 
 
 update-desktop-database "$LOCAL_APPS" 2>/dev/null || true
