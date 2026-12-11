@@ -237,26 +237,11 @@ patch_desktop_file \
     "$LOCAL_APPS/wps-office-wps.desktop" \
     /usr/bin/wps wps-office-wps.desktop
 
-# Keep the existing spreadsheet separator preferences unchanged.
-KS_DIR="$REAL_HOME/.config/Kingsoft"
-KS_CONF="$KS_DIR/Office.conf"
-install -d -m 0755 -o "$REAL_USER" -g "$(id -gn "$REAL_USER")" "$KS_DIR"
-touch "$KS_CONF"
-python3 - "$KS_CONF" <<'PY'
-import configparser, sys
-path = sys.argv[1]
-cp = configparser.RawConfigParser()
-cp.optionxform = str
-cp.read(path, encoding="utf-8")
-if not cp.has_section("et"):
-    cp.add_section("et")
-cp.set("et", "UseSystemSeparators", "false")
-cp.set("et", "DecimalSeparator", ".")
-cp.set("et", "ThousandsSeparator", ",")
-with open(path, "w", encoding="utf-8") as f:
-    cp.write(f, space_around_delimiters=False)
-PY
-chown "$REAL_USER:$(id -gn "$REAL_USER")" "$KS_CONF"
+# Do not parse or rewrite Office.conf here.
+# WPS may legitimately store repeated version sections (for example [6.0]);
+# Python configparser rejects those duplicates and rewriting the file could
+# destroy WPS/add-in settings. Date parsing is controlled by the launcher locale.
+
 
 update-desktop-database "$LOCAL_APPS" 2>/dev/null || true
 if command -v kbuildsycoca6 >/dev/null 2>&1; then
