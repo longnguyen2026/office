@@ -2,7 +2,7 @@
 # ==============================================================================
 # Script: fix-upload-drive.sh
 # Repo:   longnguyen2026/office
-# Mô tả:  Khắc phục lỗi Google Drive nhận sai MIME WPS mà không làm sập Desktop.
+# Mô tả:  Khắc phục lỗi Google Drive nhận sai MIME WPS mà không làm sập Desktop (cập nhật 30.12.2026)
 # ==============================================================================
 
 set -euo pipefail
