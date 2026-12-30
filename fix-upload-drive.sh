@@ -129,7 +129,7 @@ ensure_kingsoft_conf() {
 }
 
 fix_users() {
-    log ">>> [2/2] Cấu hình chống tái tạo MIME cho các user..."
+    log ">>> [2/2] Cấu hình chống tái tạo MIME & làm sạch cache cho các user..."
     local u home owner
 
     for u in "${USER_LIST[@]}"; do
@@ -140,9 +140,17 @@ fix_users() {
 
         ensure_kingsoft_conf "${home}"
 
-        # Xóa file override rác của WPS trong home user
+        # Xóa file override rác của WPS trong home user và rebuild lại cache MIME user
         rm -rf "${home}/.local/share/mime/packages/"*wps* \
-               "${home}/.local/share/mime/packages/Override.xml" 2>/dev/null || true
+               "${home}/.local/share/mime/packages/"*kingsoft* \
+               "${home}/.local/share/mime/packages/Override.xml" \
+               "${home}/.local/share/mime/application/wps-office."* 2>/dev/null || true
+
+        if [ -d "${home}/.local/share/mime" ] && command -v update-mime-database >/dev/null 2>&1; then
+            mkdir -p "${home}/.local/share/mime/packages"
+            chown -R "${owner}" "${home}/.local/share/mime" 2>/dev/null || true
+            sudo -u "${u}" -H update-mime-database "${home}/.local/share/mime" >/dev/null 2>&1 || true
+        fi
 
         chown -R "${owner}" "${home}/.config/Kingsoft" 2>/dev/null || true
         log "Đã xử lý: ${u}"
@@ -165,6 +173,11 @@ verify_status() {
         id "${u}" >/dev/null 2>&1 || continue
         home="$(getent passwd "${u}" | cut -d: -f6)"
         [ -d "${home}" ] || continue
+
+        if grep -q 'wps-office' "${home}/.local/share/mime/globs2" 2>/dev/null; then
+            warn "User ${u}: Vẫn còn MIME WPS trong ${home}/.local/share/mime/globs2!"
+            bad=1
+        fi
 
         local tmp_xlsx="${home}/.probe.xlsx"
         local tmp_docx="${home}/.probe.docx"
@@ -197,3 +210,4 @@ fix_system
 fix_users
 verify_status
 log "Hoàn tất! Đã chuẩn hóa MIME an toàn mà không làm gián đoạn phiên làm việc."
+log "Lưu ý: Nếu trình duyệt (Chrome/Edge/Cốc Cốc) đang mở, hãy tắt hẳn rồi mở lại để nạp bảng MIME mới."
