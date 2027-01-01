@@ -227,9 +227,9 @@ echo
 echo "===== KIEM TRA SAU CAI DAT ====="
 
 for app in writer calc impress; do
-    if ! dpkg-query -W -f='${db:Status-Abbrev}' \
-        "libreoffice*-$app" 2>/dev/null |
-        grep -q '^ii'; then
+    if ! dpkg-query -W -f='${db:Status-Abbrev} ${binary:Package}\n' \
+        "libreoffice*-$app" "libobasis*-$app" 2>/dev/null |
+        grep -q '^ii '; then
         fail "Chua xac minh duoc $app."
     fi
 done
